@@ -3,6 +3,7 @@
 <head>
   <base target="_top">
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     body { font-family: system-ui, sans-serif; margin: 16px; color: #222; max-width: 960px; }
     nav button { margin-right: 6px; padding: 6px 10px; }
@@ -13,78 +14,97 @@
     input, select { padding: 4px; margin: 2px; }
     .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-top: 8px; }
     .warn { color: #b00020; }
+    .ok { color: #1b5e20; }
     .msg { margin-top: 8px; font-size: 14px; }
     .small { font-size: 12px; color: #555; }
+    #appNav { display: none; }
   </style>
 </head>
 <body>
   <h2>Trading Portal</h2>
-  <p class="small">Signed in as <?= email ?></p>
 
-  <nav>
-    <button onclick="show('report')">Report</button>
-    <button onclick="show('market')">Market inputs</button>
-    <button onclick="show('journal')">Journal</button>
-  </nav>
-
-  <section id="report">
-    <div id="reportOut">Loading…</div>
-    <button onclick="loadReport()">Refresh</button>
-  </section>
-
-  <section id="market">
+  <section id="login" class="active">
     <div class="card">
-      <p class="small">Enter yesterday's high, low, and close, plus today's open and India VIX.
-        Pivot levels are calculated from these. Enter them from Groww or NSE for now.</p>
-      Symbol <input id="m_sym" size="10">
-      High <input id="m_h" size="8">
-      Low <input id="m_l" size="8">
-      Close <input id="m_c" size="8">
-      Open <input id="m_o" size="8">
-      VIX <input id="m_v" size="6">
-      <button onclick="doSaveMarket()">Save</button>
-      <div id="marketMsg" class="msg"></div>
+      <p>Enter the portal passphrase.</p>
+      <input id="pass" type="password" size="30" autocomplete="off">
+      <button onclick="doLogin()">Enter</button>
+      <div id="loginMsg" class="msg"></div>
     </div>
   </section>
 
-  <section id="journal">
-    <div class="card">
-      <h4>New trade plan (write the reason before you enter)</h4>
-      <div>
-        Symbol <input id="j_sym" size="10">
-        Product
-        <select id="j_prod">
-          <option>MIS</option><option>CNC</option><option>NRML</option>
-          <option>FUTURE</option><option>OPTION</option>
-        </select>
-        Side
-        <select id="j_side"><option>BUY</option><option>SELL</option></select>
+  <div id="appNav">
+    <nav>
+      <button onclick="show('report')">Report</button>
+      <button onclick="show('market')">Market inputs</button>
+      <button onclick="show('journal')">Journal</button>
+      <button onclick="doLogout()">Lock</button>
+    </nav>
+
+    <section id="report">
+      <div id="reportOut">Loading…</div>
+      <button onclick="loadReport()">Refresh</button>
+    </section>
+
+    <section id="market">
+      <div class="card">
+        <p class="small">Enter yesterday's high, low, and close, plus today's open and India VIX.
+          Pivot levels are calculated from these. Enter them from Groww or NSE for now.</p>
+        Symbol <input id="m_sym" size="10">
+        High <input id="m_h" size="8">
+        Low <input id="m_l" size="8">
+        Close <input id="m_c" size="8">
+        Open <input id="m_o" size="8">
+        VIX <input id="m_v" size="6">
+        <button onclick="doSaveMarket()">Save</button>
+        <div id="marketMsg" class="msg"></div>
       </div>
-      <div>
-        Qty <input id="j_qty" size="6">
-        Entry <input id="j_entry" size="8">
-        Stop <input id="j_stop" size="8">
-        Target <input id="j_target" size="8">
-      </div>
-      <div>Reason <input id="j_reason" size="60"></div>
-      <div>Notes <input id="j_notes" size="60"></div>
-      <button onclick="doSaveTrade()">Save plan</button>
-      <div id="tradeMsg" class="msg"></div>
-    </div>
+    </section>
 
-    <div class="card">
-      <h4>Trades</h4>
-      <div id="journalMsg" class="msg"></div>
-      <div id="journalOut">Loading…</div>
-    </div>
-  </section>
+    <section id="journal">
+      <div class="card">
+        <h4>New trade plan (write the reason before you enter)</h4>
+        <div>
+          Symbol <input id="j_sym" size="10">
+          Product
+          <select id="j_prod">
+            <option>MIS</option><option>CNC</option><option>NRML</option>
+            <option>FUTURE</option><option>OPTION</option>
+          </select>
+          Side
+          <select id="j_side"><option>BUY</option><option>SELL</option></select>
+        </div>
+        <div>
+          Qty <input id="j_qty" size="6">
+          Entry <input id="j_entry" size="8">
+          Stop <input id="j_stop" size="8">
+          Target <input id="j_target" size="8">
+        </div>
+        <div>Reason <input id="j_reason" size="60"></div>
+        <div>Notes <input id="j_notes" size="60"></div>
+        <button onclick="doSaveTrade()">Save plan</button>
+        <div id="tradeMsg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <h4>Trades</h4>
+        <div id="journalMsg" class="msg"></div>
+        <div id="journalOut">Loading…</div>
+      </div>
+    </section>
+  </div>
 
   <script>
-    function call(fn, ...args) {
+    let PASS = ''; // kept in memory only; cleared on Lock or page reload
+
+    // Calls a server function with the given arguments.
+    function rpc(fn, ...args) {
       return new Promise((resolve, reject) => {
         google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fn](...args);
       });
     }
+    // Calls a server function with the passphrase as the first argument.
+    function call(fn, ...args) { return rpc(fn, PASS, ...args); }
+
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -97,8 +117,28 @@
       el.className = 'msg ' + (ok ? 'ok' : 'warn');
     }
 
+    async function doLogin() {
+      const typed = document.getElementById('pass').value;
+      try {
+        await rpc('checkPass', typed);
+        PASS = typed;
+        document.getElementById('pass').value = '';
+        document.getElementById('login').classList.remove('active');
+        document.getElementById('appNav').style.display = 'block';
+        show('report');
+      } catch (e) { setMsg('loginMsg', e.message, false); }
+    }
+
+    function doLogout() {
+      PASS = '';
+      document.getElementById('appNav').style.display = 'none';
+      document.querySelectorAll('section').forEach(s => s.classList.remove('active'));
+      document.getElementById('login').classList.add('active');
+      setMsg('loginMsg', 'Locked.', true);
+    }
+
     function show(id) {
-      document.querySelectorAll('section').forEach(s => s.classList.toggle('active', s.id === id));
+      document.querySelectorAll('#appNav section').forEach(s => s.classList.toggle('active', s.id === id));
       if (id === 'report') loadReport();
       if (id === 'journal') loadJournal();
     }
@@ -184,7 +224,9 @@
       } catch (e) { box.textContent = 'Error: ' + e.message; }
     }
 
-    show('report');
+    document.getElementById('pass').addEventListener('keydown', e => {
+      if (e.key === 'Enter') doLogin();
+    });
   </script>
 </body>
 </html>
