@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; color: #222; max-width: 960px; }
+    nav button { margin-right: 6px; padding: 6px 10px; }
+    section { display: none; margin-top: 16px; }
+    section.active { display: block; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 8px; }
+    td, th { border: 1px solid #ddd; padding: 4px 6px; text-align: left; }
+    input, select { padding: 4px; margin: 2px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-top: 8px; }
+    .warn { color: #b00020; }
+    .msg { margin-top: 8px; font-size: 14px; }
+    .small { font-size: 12px; color: #555; }
+  </style>
+</head>
+<body>
+  <h2>Trading Portal</h2>
+  <p class="small">Signed in as <?= email ?></p>
+
+  <nav>
+    <button onclick="show('report')">Report</button>
+    <button onclick="show('market')">Market inputs</button>
+    <button onclick="show('journal')">Journal</button>
+  </nav>
+
+  <section id="report">
+    <div id="reportOut">Loading…</div>
+    <button onclick="loadReport()">Refresh</button>
+  </section>
+
+  <section id="market">
+    <div class="card">
+      <p class="small">Enter yesterday's high, low, and close, plus today's open and India VIX.
+        Pivot levels are calculated from these. Enter them from Groww or NSE for now.</p>
+      Symbol <input id="m_sym" size="10">
+      High <input id="m_h" size="8">
+      Low <input id="m_l" size="8">
+      Close <input id="m_c" size="8">
+      Open <input id="m_o" size="8">
+      VIX <input id="m_v" size="6">
+      <button onclick="doSaveMarket()">Save</button>
+      <div id="marketMsg" class="msg"></div>
+    </div>
+  </section>
+
+  <section id="journal">
+    <div class="card">
+      <h4>New trade plan (write the reason before you enter)</h4>
+      <div>
+        Symbol <input id="j_sym" size="10">
+        Product
+        <select id="j_prod">
+          <option>MIS</option><option>CNC</option><option>NRML</option>
+          <option>FUTURE</option><option>OPTION</option>
+        </select>
+        Side
+        <select id="j_side"><option>BUY</option><option>SELL</option></select>
+      </div>
+      <div>
+        Qty <input id="j_qty" size="6">
+        Entry <input id="j_entry" size="8">
+        Stop <input id="j_stop" size="8">
+        Target <input id="j_target" size="8">
+      </div>
+      <div>Reason <input id="j_reason" size="60"></div>
+      <div>Notes <input id="j_notes" size="60"></div>
+      <button onclick="doSaveTrade()">Save plan</button>
+      <div id="tradeMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h4>Trades</h4>
+      <div id="journalMsg" class="msg"></div>
+      <div id="journalOut">Loading…</div>
+    </div>
+  </section>
+
+  <script>
+    function call(fn, ...args) {
+      return new Promise((resolve, reject) => {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fn](...args);
+      });
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+    function val(id) { return document.getElementById(id).value.trim(); }
+    function setMsg(id, text, ok) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = 'msg ' + (ok ? 'ok' : 'warn');
+    }
+
+    function show(id) {
+      document.querySelectorAll('section').forEach(s => s.classList.toggle('active', s.id === id));
+      if (id === 'report') loadReport();
+      if (id === 'journal') loadJournal();
+    }
+
+    function renderReport(r) {
+      const d = r.day;
+      let h = '<div class="card"><b>' + esc(r.date) + '</b> · Day P&amp;L ₹' + esc(d.pnl) +
+        ' · Loss limit ₹' + esc(d.limit) + ' · Open trades: ' + d.openCount +
+        (d.blocked ? ' <span class="warn">· Loss limit hit, no new trades</span>' : '') + '</div>';
+      if (!r.symbols.length) {
+        return h + '<p>No market inputs for today yet. Add yesterday\'s OHLC in Market inputs.</p>';
+      }
+      h += '<table><tr><th>Symbol</th><th>Open</th><th>VIX</th><th>S2</th><th>S1</th>' +
+        '<th>Pivot</th><th>R1</th><th>R2</th></tr>';
+      r.symbols.forEach(s => {
+        h += '<tr><td>' + esc(s.symbol) + '</td><td>' + esc(s.open) + '</td><td>' + esc(s.vix) +
+          '</td><td>' + esc(s.S2) + '</td><td>' + esc(s.S1) + '</td><td>' + esc(s.P) +
+          '</td><td>' + esc(s.R1) + '</td><td>' + esc(s.R2) + '</td></tr>';
+      });
+      h += '</table><p class="small">Pivot levels are arithmetic from yesterday\'s high, low, and close. ' +
+        'They are reference levels, not trade signals.</p>';
+      return h;
+    }
+
+    async function loadReport() {
+      const out = document.getElementById('reportOut');
+      try { out.innerHTML = renderReport(await call('getReport')); }
+      catch (e) { out.textContent = 'Error: ' + e.message; }
+    }
+
+    async function doSaveMarket() {
+      try {
+        const m = await call('saveMarket', {
+          symbol: val('m_sym'), high: val('m_h'), low: val('m_l'),
+          close: val('m_c'), open: val('m_o'), vix: val('m_v')
+        });
+        setMsg('marketMsg', m, true);
+      } catch (e) { setMsg('marketMsg', e.message, false); }
+    }
+
+    async function doSaveTrade() {
+      try {
+        const m = await call('saveTrade', {
+          symbol: val('j_sym'), product: val('j_prod'), side: val('j_side'),
+          qty: val('j_qty'), entry: val('j_entry'), stop: val('j_stop'),
+          target: val('j_target'), reason: val('j_reason'), notes: val('j_notes')
+        });
+        setMsg('tradeMsg', m, true);
+        loadJournal();
+      } catch (e) { setMsg('tradeMsg', e.message, false); }
+    }
+
+    async function doClose(row) {
+      const exit = document.getElementById('ex_' + row).value.trim();
+      const costs = document.getElementById('cs_' + row).value.trim() || '0';
+      try {
+        const m = await call('closeTrade', row, exit, costs);
+        setMsg('journalMsg', m, true);
+        loadJournal();
+      } catch (e) { setMsg('journalMsg', e.message, false); }
+    }
+
+    async function loadJournal() {
+      const box = document.getElementById('journalOut');
+      try {
+        const rows = await call('getJournal');
+        if (!rows.length) { box.textContent = 'No trades yet.'; return; }
+        let h = '<table><tr><th>Date</th><th>Sym</th><th>Prod</th><th>Side</th><th>Qty</th>' +
+          '<th>Entry</th><th>Stop</th><th>Target</th><th>Risk ₹</th><th>Status</th>' +
+          '<th>Net ₹</th><th>Close</th></tr>';
+        rows.slice().reverse().forEach(r => {
+          const close = r.Status === 'OPEN'
+            ? 'Exit <input size="7" id="ex_' + r.row + '"> Costs <input size="5" id="cs_' + r.row +
+              '"> <button onclick="doClose(' + r.row + ')">Close</button>'
+            : '';
+          h += '<tr title="' + esc(r.Reason) + '"><td>' + esc(r.Date) + '</td><td>' + esc(r.Symbol) +
+            '</td><td>' + esc(r.Product) + '</td><td>' + esc(r.Side) + '</td><td>' + esc(r.Qty) +
+            '</td><td>' + esc(r.Entry) + '</td><td>' + esc(r.Stop) + '</td><td>' + esc(r.Target) +
+            '</td><td>' + esc(r['Risk Amount']) + '</td><td>' + esc(r.Status) +
+            '</td><td>' + esc(r['Net PnL']) + '</td><td>' + close + '</td></tr>';
+        });
+        box.innerHTML = h + '</table>';
+      } catch (e) { box.textContent = 'Error: ' + e.message; }
+    }
+
+    show('report');
+  </script>
+</body>
+</html>
